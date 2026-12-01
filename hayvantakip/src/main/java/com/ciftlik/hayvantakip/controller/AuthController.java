@@ -1,38 +1,45 @@
 package com.ciftlik.hayvantakip.controller;
 
-import java.util.Map;
-
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import com.ciftlik.hayvantakip.security.SimpleTokenFilter;
+import com.ciftlik.hayvantakip.dto.AuthResponse;
+import com.ciftlik.hayvantakip.dto.LoginRequest;
+import com.ciftlik.hayvantakip.dto.RegisterRequest;
+import com.ciftlik.hayvantakip.entity.User;
+import com.ciftlik.hayvantakip.service.AuthService;
+
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
+@CrossOrigin(origins = "*")
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
 
-    private final SimpleTokenFilter tokenFilter;
-    @Value("${app.admin.username}")
-    private String adminUsername;
+    private final AuthService authService;
 
-    @Value("${app.admin.password}")
-    private String adminPassword;
+    @PostMapping("/register")
+    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
+    }
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody Map<String, String> credentials) {
-        String username = credentials.get("username");
-        String password = credentials.get("password");
+    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
+        return ResponseEntity.ok(authService.login(request));
+    }
 
-        if (adminUsername.equals(username) && adminPassword.equals(password)) {
-            return ResponseEntity.ok(Map.of(
-                    "token", tokenFilter.generateExpectedToken(),
-                    "username", adminUsername));
-        }
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(Map.of("message", "Kullanıcı adı veya şifre hatalı!"));
+    @GetMapping("/me")
+    public ResponseEntity<AuthResponse> getCurrentUser(@AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(new AuthResponse(
+                null,
+                user.getId(),
+                user.getFullName(),
+                user.getEmail(),
+                user.getFarmName(),
+                user.getRole().name()));
     }
 }
