@@ -18,12 +18,14 @@ import com.ciftlik.hayvantakip.dto.NotificationItemDto;
 import com.ciftlik.hayvantakip.dto.RecipientDto;
 import com.ciftlik.hayvantakip.entity.InseminationRecord;
 import com.ciftlik.hayvantakip.entity.NotificationRecipient;
+import com.ciftlik.hayvantakip.entity.User;
 import com.ciftlik.hayvantakip.entity.VaccinationRecord;
 import com.ciftlik.hayvantakip.exception.BusinessException;
 import com.ciftlik.hayvantakip.exception.ResourceNotFoundException;
 import com.ciftlik.hayvantakip.repository.InseminationRecordRepository;
 import com.ciftlik.hayvantakip.repository.NotificationRecipientRepository;
 import com.ciftlik.hayvantakip.repository.VaccinationRecordRepository;
+import com.ciftlik.hayvantakip.security.CurrentUserService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
@@ -32,23 +34,27 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class NotificationService {
 
+        private final CurrentUserService currentUserService;
         private final VaccinationRecordRepository vaccinationRepository;
         private final InseminationRecordRepository inseminationRepository;
         private final NotificationRecipientRepository recipientRepository;
         private final ObjectMapper objectMapper = new ObjectMapper();
 
-        // application.properties içindeki google.script.mail.url değerini okur
         @Value("${google.script.mail.url:}")
         private String googleScriptUrl;
 
-        // 1. Uygulama İçi Aktif Bildirimleri Getir (Senin mevcut kodunla birebir aynı)
         @Transactional(readOnly = true)
         public List<NotificationItemDto> getActiveAlerts() {
+                Long userId = currentUserService.getCurrentUserId();
+                return getActiveAlertsForUser(userId);
+        }
+
+        private List<NotificationItemDto> getActiveAlertsForUser(Long userId) {
                 LocalDate today = LocalDate.now();
                 List<NotificationItemDto> alerts = new ArrayList<>();
 
                 List<VaccinationRecord> vaccinations = vaccinationRepository
-                                .findUpcomingOrOverdueVaccinations(today.plusDays(7));
+                                .findUpcomingOrOverdueVaccinationsByUser(today.plusDays(7), userId);
 
                 for (VaccinationRecord v : vaccinations) {
                         long days = ChronoUnit.DAYS.between(today, v.getNextDueDate());
@@ -69,7 +75,7 @@ public class NotificationService {
                 }
 
                 List<InseminationRecord> births = inseminationRepository
-                                .findUpcomingBirths(today.minusDays(3), today.plusDays(14));
+                                .findUpcomingBirthsByUser(today.minusDays(3), today.plusDays(14), userId);
 
                 for (InseminationRecord i : births) {
                         long days = ChronoUnit.DAYS.between(today, i.getExpectedBirthDate());
@@ -92,10 +98,10 @@ public class NotificationService {
                 return alerts;
         }
 
-        // 2. Alıcı Yönetimi (Senin mevcut kodunla birebir aynı)
         @Transactional(readOnly = true)
         public List<RecipientDto> getAllRecipients() {
-                return recipientRepository.findAll().stream()
+                Long userId = currentUserService.getCurrentUserId();
+                return recipientRepository.findAllByUserId(userId).stream()
                                 .map(r -> new RecipientDto(r.getId(), r.getFullName(), r.getEmail(), r.getRole(),
                                                 r.isReceiveVaccinationAlerts(), r.isReceiveBirthAlerts(), r.isActive()))
                                 .toList();
@@ -103,16 +109,20 @@ public class NotificationService {
 
         @Transactional
         public RecipientDto addRecipient(RecipientDto dto) {
-                if (recipientRepository.existsByEmail(dto.email().trim().toLowerCase())) {
-                        throw new BusinessException("Bu e-posta adresi zaten bildirim listesinde kayıtlı!");
+                User currentUser = currentUserService.getCurrentUser();
+                String cleanEmail = dto.email().trim().toLowerCase();
+
+                if (recipientRepository.existsByEmailIgnoreCaseAndUserId(cleanEmail, currentUser.getId())) {
+                        throw new BusinessException("Bu e-posta adresi zaten bildirim listenizde kayıtlı!");
                 }
                 NotificationRecipient entity = new NotificationRecipient();
                 entity.setFullName(dto.fullName().trim());
-                entity.setEmail(dto.email().trim().toLowerCase());
+                entity.setEmail(cleanEmail);
                 entity.setRole(dto.role());
                 entity.setReceiveVaccinationAlerts(dto.receiveVaccinationAlerts());
                 entity.setReceiveBirthAlerts(dto.receiveBirthAlerts());
                 entity.setActive(true);
+                entity.setUser(currentUser);
 
                 NotificationRecipient saved = recipientRepository.save(entity);
                 return new RecipientDto(saved.getId(), saved.getFullName(), saved.getEmail(), saved.getRole(),
@@ -121,13 +131,12 @@ public class NotificationService {
 
         @Transactional
         public void deleteRecipient(Long id) {
-                if (!recipientRepository.existsById(id)) {
-                        throw new ResourceNotFoundException("Alıcı bulunamadı: " + id);
-                }
-                recipientRepository.deleteById(id);
+                Long userId = currentUserService.getCurrentUserId();
+                NotificationRecipient recipient = recipientRepository.findByIdAndUserId(id, userId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Alıcı bulunamadı: " + id));
+                recipientRepository.delete(recipient);
         }
 
-        // 3. Çoklu Alıcıya Google Apps Script (HTTPS) Üzerinden E-Posta Gönderimi
         @Transactional(readOnly = true)
         public int sendDailyEmailNotifications() {
                 if (googleScriptUrl == null || googleScriptUrl.isBlank()) {
@@ -135,18 +144,19 @@ public class NotificationService {
                                         "Mail servis URL'si (GOOGLE_SCRIPT_MAIL_URL) tanımlanmamış!");
                 }
 
-                List<NotificationItemDto> allAlerts = getActiveAlerts();
+                Long userId = currentUserService.getCurrentUserId();
+                List<NotificationItemDto> allAlerts = getActiveAlertsForUser(userId);
                 if (allAlerts.isEmpty()) {
                         return 0;
                 }
 
-                List<NotificationRecipient> recipients = recipientRepository.findByActiveTrue();
+                List<NotificationRecipient> recipients = recipientRepository.findAllByUserId(userId).stream()
+                                .filter(NotificationRecipient::isActive)
+                                .toList();
                 if (recipients.isEmpty()) {
                         throw new BusinessException("Bildirim gönderilecek aktif alıcı bulunamadı.");
                 }
 
-                // Google Apps Script yönlendirmelerini (302) takip etmesi için NORMAL ayarı
-                // şarttır
                 HttpClient client = HttpClient.newBuilder()
                                 .followRedirects(HttpClient.Redirect.NORMAL)
                                 .build();
@@ -197,7 +207,6 @@ public class NotificationService {
                 return sentCount;
         }
 
-        // 4. HTML Şablonu (Senin mevcut kodunla birebir aynı)
         private String buildHtmlEmail(String recipientName, List<NotificationItemDto> alerts) {
                 StringBuilder sb = new StringBuilder();
                 sb.append(
@@ -249,11 +258,15 @@ public class NotificationService {
 
         @Transactional
         public void dismissAlert(String alertId) {
+                Long userId = currentUserService.getCurrentUserId();
                 if (alertId.startsWith("VAC-")) {
                         Long id = Long.parseLong(alertId.substring(4));
                         VaccinationRecord record = vaccinationRepository.findById(id)
                                         .orElseThrow(() -> new ResourceNotFoundException(
                                                         "Aşı Kaydı Bulunamadı: " + id));
+                        if (!record.getAnimal().getUser().getId().equals(userId)) {
+                                throw new ResourceNotFoundException("Aşı Kaydı Bulunamadı: " + id);
+                        }
                         record.setCompleted(true);
                         vaccinationRepository.save(record);
                 } else if (alertId.startsWith("BIRTH-")) {
@@ -261,6 +274,9 @@ public class NotificationService {
                         InseminationRecord record = inseminationRepository.findById(id)
                                         .orElseThrow(() -> new ResourceNotFoundException(
                                                         "Tohumlama kaydı bulunamadı: " + id));
+                        if (!record.getAnimal().getUser().getId().equals(userId)) {
+                                throw new ResourceNotFoundException("Tohumlama kaydı bulunamadı: " + id);
+                        }
                         record.setAlertDismissed(true);
                         inseminationRepository.save(record);
                 }

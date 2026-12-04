@@ -20,23 +20,28 @@ import com.ciftlik.hayvantakip.entity.Animal;
 import com.ciftlik.hayvantakip.entity.AnimalStatus;
 import com.ciftlik.hayvantakip.entity.InseminationRecord;
 import com.ciftlik.hayvantakip.entity.Section;
+import com.ciftlik.hayvantakip.entity.User;
 import com.ciftlik.hayvantakip.entity.VaccinationRecord;
 import com.ciftlik.hayvantakip.exception.BusinessException;
 import com.ciftlik.hayvantakip.exception.ResourceNotFoundException;
 import com.ciftlik.hayvantakip.repository.AnimalRepository;
 import com.ciftlik.hayvantakip.repository.InseminationRecordRepository;
 import com.ciftlik.hayvantakip.repository.SectionRepository;
+import com.ciftlik.hayvantakip.security.CurrentUserService;
+
 import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
 public class AnimalService {
 
+        private static final int MAX_ACTIVE_ANIMALS_PER_USER = 500;
+
+        private final CurrentUserService currentUserService;
         private final AnimalRepository animalRepository;
         private final SectionRepository sectionRepository;
         private final InseminationRecordRepository inseminationRecordRepository;
 
-        // İlk boş slot numarasını bulan yardımcı metot
         private Integer findFirstAvailableSlot(Long sectionId, int capacity) {
                 Set<Integer> occupiedSlots = new HashSet<>(
                                 animalRepository.findOccupiedSlotNumbersBySectionId(sectionId));
@@ -51,19 +56,25 @@ public class AnimalService {
 
         @Transactional
         public AnimalResponseDto addAnimal(AnimalCreateDto createDto) {
-                Section section = sectionRepository.findById(createDto.sectionId())
+                User currentUser = currentUserService.getCurrentUser();
+                Long userId = currentUser.getId();
+
+                if (animalRepository.countByUserIdAndStatus(userId,
+                                AnimalStatus.AKTIF) >= MAX_ACTIVE_ANIMALS_PER_USER) {
+                        throw new BusinessException("Hesap limitinize ulaştınız: En fazla "
+                                        + MAX_ACTIVE_ANIMALS_PER_USER + " aktif hayvan kaydedebilirsiniz.");
+                }
+
+                Section section = sectionRepository.findByIdAndUserId(createDto.sectionId(), userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Bölme bulunamadı: " + createDto.sectionId()));
 
-                // Sadece AKTİF hayvanları sayarak kapasite kontrolü yap
                 int activeAnimalCount = animalRepository.countBySectionIdAndStatus(createDto.sectionId(),
                                 AnimalStatus.AKTIF);
                 if (activeAnimalCount >= section.getCapacity()) {
                         throw new BusinessException("Bu bölme dolu! Maksimum kapasite: " + section.getCapacity());
                 }
 
-                // Slot numarası girildiyse kontrol et, boş bırakıldıysa ilk boş slotu otomatik
-                // ata
                 Integer assignedSlot = createDto.slotNumber();
                 if (assignedSlot != null) {
                         if (assignedSlot < 1 || assignedSlot > section.getCapacity()) {
@@ -79,12 +90,13 @@ public class AnimalService {
                         assignedSlot = findFirstAvailableSlot(createDto.sectionId(), section.getCapacity());
                 }
 
-                if (animalRepository.findByTagNumber(createDto.tagNumber()).isPresent()) {
-                        throw new BusinessException("Bu kulak küpe numarası zaten kayıtlı: " + createDto.tagNumber());
+                if (animalRepository.existsByTagNumberIgnoreCaseAndUserId(createDto.tagNumber().trim(), userId)) {
+                        throw new BusinessException(
+                                        "Bu kulak küpe numarası sürünüzde zaten kayıtlı: " + createDto.tagNumber());
                 }
 
                 Animal animal = new Animal();
-                animal.setTagNumber(createDto.tagNumber());
+                animal.setTagNumber(createDto.tagNumber().trim());
                 animal.setName(createDto.name());
                 animal.setBirthDate(createDto.birthDate());
                 animal.setGender(createDto.gender());
@@ -92,10 +104,10 @@ public class AnimalService {
                 animal.setSection(section);
                 animal.setStatus(AnimalStatus.AKTIF);
                 animal.setSlotNumber(assignedSlot);
+                animal.setUser(currentUser);
 
-                // annenin dişi olmasını aktif olan hayvanın seçilmesini sağlamak için
                 if (createDto.motherId() != null) {
-                        Animal mother = animalRepository.findById(createDto.motherId())
+                        Animal mother = animalRepository.findByIdAndUserId(createDto.motherId(), userId)
                                         .orElseThrow(() -> new ResourceNotFoundException(
                                                         "Anne kaydı bulunamadı: " + createDto.motherId()));
 
@@ -130,10 +142,12 @@ public class AnimalService {
 
         @Transactional
         public AnimalResponseDto transferAnimal(Long animalId, Long targetSectionId, Integer targetSlotNumber) {
-                Animal animal = animalRepository.findById(animalId)
+                Long userId = currentUserService.getCurrentUserId();
+
+                Animal animal = animalRepository.findByIdAndUserId(animalId, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException("Hayvan bulunamadı: " + animalId));
 
-                Section targetSection = sectionRepository.findById(targetSectionId)
+                Section targetSection = sectionRepository.findByIdAndUserId(targetSectionId, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Hedef bölme bulunamadı: " + targetSectionId));
 
@@ -175,7 +189,9 @@ public class AnimalService {
 
         @Transactional
         public AnimalResponseDto updateAnimalStatus(Long animalId, AnimalStatus newStatus) {
-                Animal animal = animalRepository.findById(animalId)
+                Long userId = currentUserService.getCurrentUserId();
+
+                Animal animal = animalRepository.findByIdAndUserId(animalId, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException("Hayvan bulunamadı: " + animalId));
 
                 if (animal.getStatus() != AnimalStatus.AKTIF) {
@@ -198,7 +214,8 @@ public class AnimalService {
 
         @Transactional(readOnly = true)
         public AnimalResponseDto getAnimalTagNumber(String tagNumber) {
-                Animal animal = animalRepository.findByTagNumber(tagNumber)
+                Long userId = currentUserService.getCurrentUserId();
+                Animal animal = animalRepository.findByTagNumberIgnoreCaseAndUserId(tagNumber.trim(), userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Hayvan Bulunamadı Küpe No: " + tagNumber));
                 return convertToDto(animal);
@@ -206,7 +223,8 @@ public class AnimalService {
 
         @Transactional(readOnly = true)
         public List<AnimalResponseDto> getAnimalsBySection(Long sectionId) {
-                return animalRepository.findBySectionId(sectionId)
+                Long userId = currentUserService.getCurrentUserId();
+                return animalRepository.findBySectionIdAndUserId(sectionId, userId)
                                 .stream()
                                 .map(this::convertToDto)
                                 .toList();
@@ -263,7 +281,8 @@ public class AnimalService {
 
         @Transactional
         public VaccinationDto addVaccination(Long animalId, VaccinationDto dto) {
-                Animal animal = animalRepository.findById(animalId)
+                Long userId = currentUserService.getCurrentUserId();
+                Animal animal = animalRepository.findByIdAndUserId(animalId, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException("Hayvan bulunamadı: " + animalId));
 
                 if (animal.getStatus() != AnimalStatus.AKTIF) {
@@ -310,7 +329,8 @@ public class AnimalService {
 
         @Transactional
         public InseminationDto addInsemination(Long animalId, InseminationDto dto) {
-                Animal animal = animalRepository.findById(animalId)
+                Long userId = currentUserService.getCurrentUserId();
+                Animal animal = animalRepository.findByIdAndUserId(animalId, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException("Hayvan bulunamadı: " + animalId));
 
                 if (animal.getStatus() != AnimalStatus.AKTIF) {
@@ -344,12 +364,16 @@ public class AnimalService {
                 return dto;
         }
 
-        // gebelik surumuu değiştirmek için kullandığımız fonksiyon
         @Transactional
         public InseminationDto updateInseminationStatus(Long inseminationId, String newStatus) {
+                Long userId = currentUserService.getCurrentUserId();
                 InseminationRecord record = inseminationRecordRepository.findById(inseminationId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Tohumlama kaydı bulunamadı: " + inseminationId));
+
+                if (!record.getAnimal().getUser().getId().equals(userId)) {
+                        throw new ResourceNotFoundException("Tohumlama kaydı bulunamadı: " + inseminationId);
+                }
 
                 if (record.getAnimal().getStatus() != AnimalStatus.AKTIF) {
                         throw new BusinessException(
@@ -359,8 +383,6 @@ public class AnimalService {
                 String normalizedStatus = newStatus.trim().toUpperCase(Locale.forLanguageTag("tr"));
                 record.setStatus(normalizedStatus);
 
-                // Eğer tohumlama tutmadıysa veya doğum gerçekleştiyse artık doğum hatırlatma
-                // uyarısını kapat
                 if ("TUTMADI".equals(normalizedStatus) || "DOGUM_YAPTI".equals(normalizedStatus)
                                 || "IPTAL".equals(normalizedStatus)) {
                         record.setAlertDismissed(true);
@@ -379,14 +401,17 @@ public class AnimalService {
 
         @Transactional
         public int addbulkVaccinations(BulkVaccinationDto dtos) {
+                Long userId = currentUserService.getCurrentUserId();
                 List<Animal> targetAnimal;
-                if (dtos.sectionId() != null) {
-                        targetAnimal = animalRepository.findBySectionId(dtos.sectionId()).stream()
-                                        .filter(a -> a.getStatus() == AnimalStatus.AKTIF).toList();
 
+                if (dtos.sectionId() != null) {
+                        targetAnimal = animalRepository.findBySectionIdAndUserId(dtos.sectionId(), userId).stream()
+                                        .filter(a -> a.getStatus() == AnimalStatus.AKTIF).toList();
                 } else if (dtos.animalIds() != null && !dtos.animalIds().isEmpty()) {
                         targetAnimal = animalRepository.findAllById(dtos.animalIds()).stream()
-                                        .filter(a -> a.getStatus() == AnimalStatus.AKTIF).toList();
+                                        .filter(a -> a.getUser().getId().equals(userId)
+                                                        && a.getStatus() == AnimalStatus.AKTIF)
+                                        .toList();
                 } else {
                         throw new BusinessException("Toplu Aşılama İçin En Az Bir Tane Hayvan Seçmelisiniz");
                 }

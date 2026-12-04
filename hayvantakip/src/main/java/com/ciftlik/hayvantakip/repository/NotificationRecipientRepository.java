@@ -1,6 +1,6 @@
 package com.ciftlik.hayvantakip.repository;
 
-import java.util.List;
+import java.util.*;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -10,4 +10,10 @@ public interface NotificationRecipientRepository extends JpaRepository<Notificat
     List<NotificationRecipient> findByActiveTrue();
 
     boolean existsByEmail(String email);
+
+    List<NotificationRecipient> findAllByUserId(Long userId);
+
+    Optional<NotificationRecipient> findByIdAndUserId(Long id, Long userId);
+
+    boolean existsByEmailIgnoreCaseAndUserId(String email, Long userId);
 }

@@ -15,4 +15,8 @@ public interface VaccinationRecordRepository extends JpaRepository<VaccinationRe
     List<VaccinationRecord> findUpcomingOrOverdueVaccinations(@Param("limitDate") LocalDate limitDate);
 
     List<VaccinationRecord> findByAnimalIdAndCompletedFalse(Long animalId);
+
+    @Query("SELECT v FROM VaccinationRecord v WHERE v.completed = false AND v.nextDueDate IS NOT NULL AND v.nextDueDate <= :limitDate AND v.animal.status = 'AKTIF' AND v.animal.user.id = :userId")
+    List<VaccinationRecord> findUpcomingOrOverdueVaccinationsByUser(@Param("limitDate") LocalDate limitDate,
+            @Param("userId") Long userId);
 }

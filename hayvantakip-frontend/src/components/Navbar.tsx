@@ -13,6 +13,7 @@ import {
   Check,
 } from "lucide-react";
 import { notificationApi } from "../api/notificationApi";
+import { type AuthResponse } from "../api/authApi";
 import type { NotificationItemDTO } from "../types";
 import { NotificationModal } from "./NotificationModal";
 import { toast } from "sonner";
@@ -21,12 +22,14 @@ interface NavbarProps {
   activeTab: "dashboard" | "sections" | "animals";
   setActiveTab: (tab: "dashboard" | "sections" | "animals") => void;
   onLogout: () => void;
+  currentUser?: AuthResponse | null;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   activeTab,
   setActiveTab,
   onLogout,
+  currentUser,
 }) => {
   const [alerts, setAlerts] = useState<NotificationItemDTO[]>([]);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -42,6 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       // Sessizce geç (arka plan kontrolü)
     }
   };
+
   useEffect(() => {
     fetchAlerts();
 
@@ -77,7 +81,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, []);
 
   const handleDismissAlert = async (e: React.MouseEvent, alertId: string) => {
-    e.stopPropagation(); // Satıra tıklayıp Hayvanlar sayfasına gitmesini engeller
+    e.stopPropagation();
     try {
       setDismissingId(alertId);
       await notificationApi.dismissAlert(alertId);
@@ -98,12 +102,19 @@ export const Navbar: React.FC<NavbarProps> = ({
       <nav className="bg-emerald-700 text-white shadow-lg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
-            {/* Sol Logo */}
+            {/* Sol Logo & İşletme Adı */}
             <div className="flex items-center space-x-3">
-              <Home className="h-8 w-8 text-emerald-200" />
-              <span className="font-bold text-xl tracking-tight">
-                Çiftlik Takip Sistemi
-              </span>
+              <Home className="h-8 w-8 text-emerald-200 shrink-0" />
+              <div className="flex flex-col">
+                <span className="font-bold text-lg sm:text-xl tracking-tight leading-tight">
+                  {currentUser?.farmName || "Çiftlik Takip Sistemi"}
+                </span>
+                {currentUser?.farmName && (
+                  <span className="text-[11px] text-emerald-200 hidden sm:inline">
+                    Çiftlik Takip Sistemi
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Orta Sekmeler + Sağ Bildirim İkonları */}
@@ -153,7 +164,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   onClick={() => {
                     const nextState = !isDropdownOpen;
                     setIsDropdownOpen(nextState);
-                    if (nextState) fetchAlerts(); // Zile her basıldığında güncel listeyi çek
+                    if (nextState) fetchAlerts();
                   }}
                   title="Yaklaşan ve Geciken Uyarılar"
                   className="relative p-2 rounded-lg text-emerald-100 hover:bg-emerald-600 transition-colors"
@@ -252,7 +263,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 </div>
                               </div>
 
-                              {/* Tek Tıkla Okundu / Tamamlandı Kapat Butonu */}
                               <button
                                 type="button"
                                 onClick={(e) => handleDismissAlert(e, item.id)}
@@ -279,6 +289,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <Mail className="h-5 w-5" />
               </button>
+
+              {/* Aktif Kullanıcı Bilgisi */}
+              {currentUser && (
+                <div className="hidden lg:flex flex-col text-right pl-2 border-l border-emerald-500/50">
+                  <span className="text-xs font-semibold text-white leading-tight">
+                    {currentUser.fullName}
+                  </span>
+                  <span className="text-[10px] text-emerald-200 leading-tight">
+                    {currentUser.email}
+                  </span>
+                </div>
+              )}
 
               {/* Çıkış Yap Butonu */}
               <button

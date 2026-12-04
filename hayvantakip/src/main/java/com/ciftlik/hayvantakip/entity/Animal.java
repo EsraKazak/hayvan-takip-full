@@ -19,7 +19,7 @@ public class Animal {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
+    @Column(nullable = false)
     private String tagNumber;
 
     private String name;
@@ -50,5 +50,9 @@ public class Animal {
     private List<InseminationRecord> inseminationRecords = new ArrayList<>();
 
     private Integer slotNumber;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
+    private User user;
 
 }

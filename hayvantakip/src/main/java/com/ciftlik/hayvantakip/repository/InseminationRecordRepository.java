@@ -15,4 +15,8 @@ public interface InseminationRecordRepository extends JpaRepository<Insemination
                         "ORDER BY i.expectedBirthDate ASC")
         List<InseminationRecord> findUpcomingBirths(@Param("startDate") LocalDate startDate,
                         @Param("endDate") LocalDate endDate);
+
+        @Query("SELECT i FROM InseminationRecord i WHERE i.alertDismissed = false AND i.status IN ('BEKLEMEDE', 'TUTTU') AND i.expectedBirthDate BETWEEN :startDate AND :endDate AND i.animal.status = 'AKTIF' AND i.animal.user.id = :userId")
+        List<InseminationRecord> findUpcomingBirthsByUser(@Param("startDate") LocalDate startDate,
+                        @Param("endDate") LocalDate endDate, @Param("userId") Long userId);
 }

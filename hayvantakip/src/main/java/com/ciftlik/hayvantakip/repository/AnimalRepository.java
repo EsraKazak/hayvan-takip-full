@@ -34,4 +34,16 @@ public interface AnimalRepository extends JpaRepository<Animal, Long> {
     // hayvaın slot numarasını yazmadığımızda null atmasını engellemek için
     @Query("SELECT a.slotNumber FROM Animal a WHERE a.section.id = :sectionId AND a.status = 'AKTIF' AND a.slotNumber IS NOT NULL")
     List<Integer> findOccupiedSlotNumbersBySectionId(@Param("sectionId") Long sectionId);
+
+    List<Animal> findAllByUserId(Long userId);
+
+    List<Animal> findBySectionIdAndUserId(Long sectionId, Long userId);
+
+    Optional<Animal> findByIdAndUserId(Long id, Long userId);
+
+    Optional<Animal> findByTagNumberIgnoreCaseAndUserId(String tagNumber, Long userId);
+
+    boolean existsByTagNumberIgnoreCaseAndUserId(String tagNumber, Long userId);
+
+    long countByUserIdAndStatus(Long userId, AnimalStatus status);
 }

@@ -16,15 +16,17 @@ axiosClient.interceptors.request.use((config) => {
   return config;
 });
 
-// Backend 401 dönerse token'ı temizleyip giriş ekranına düşürür
+// Backend 401 dönerse token'ı ve kullanıcı bilgisini temizleyip giriş ekranına düşürür
 axiosClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (
-      error.response?.status === 401 &&
-      !error.config?.url?.includes("/auth/login")
-    ) {
+    const isAuthRequest =
+      error.config?.url?.includes("/auth/login") ||
+      error.config?.url?.includes("/auth/register");
+
+    if (error.response?.status === 401 && !isAuthRequest) {
       localStorage.removeItem("auth_token");
+      localStorage.removeItem("auth_user");
       window.dispatchEvent(new Event("auth:logout"));
     }
     return Promise.reject(error);

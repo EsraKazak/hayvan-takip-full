@@ -2,6 +2,7 @@ package com.ciftlik.hayvantakip.service;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 import org.hibernate.Hibernate;
 import org.springframework.stereotype.Service;
@@ -15,11 +16,13 @@ import com.ciftlik.hayvantakip.dto.VaccinationDto;
 import com.ciftlik.hayvantakip.entity.AnimalStatus;
 import com.ciftlik.hayvantakip.entity.Barn;
 import com.ciftlik.hayvantakip.entity.Section;
+import com.ciftlik.hayvantakip.entity.User;
 import com.ciftlik.hayvantakip.exception.BusinessException;
 import com.ciftlik.hayvantakip.exception.ResourceNotFoundException;
 import com.ciftlik.hayvantakip.repository.AnimalRepository;
 import com.ciftlik.hayvantakip.repository.BarnRepository;
 import com.ciftlik.hayvantakip.repository.SectionRepository;
+import com.ciftlik.hayvantakip.security.CurrentUserService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -27,23 +30,33 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class SectionService {
 
+        private static final int MAX_SECTIONS_PER_USER = 30;
+
+        private final CurrentUserService currentUserService;
         private final SectionRepository sectionRepository;
         private final AnimalRepository animalRepository;
         private final BarnRepository barnRepository;
 
         @Transactional
         public SectionResponseDto createSection(SectionCreateDto createDto) {
+                User currentUser = currentUserService.getCurrentUser();
+
+                if (sectionRepository.countByUserId(currentUser.getId()) >= MAX_SECTIONS_PER_USER) {
+                        throw new BusinessException("Hesap limitinize ulaştınız: En fazla "
+                                        + MAX_SECTIONS_PER_USER + " padok oluşturabilirsiniz.");
+                }
+
                 if (createDto.capacity() == null || createDto.capacity() < 1) {
                         throw new BusinessException("Padok kapasitesi en az 1 olmalıdır!");
                 }
 
                 String type = (createDto.padokType() != null && !createDto.padokType().isBlank())
-                                ? createDto.padokType().trim().toUpperCase(java.util.Locale.ROOT)
-                                : "IKILI"; // Varsayılan: Çift Sıra
+                                ? createDto.padokType().trim().toUpperCase(Locale.ROOT)
+                                : "IKILI";
 
                 Barn barn = null;
                 if (createDto.barnId() != null) {
-                        barn = barnRepository.findById(createDto.barnId())
+                        barn = barnRepository.findByIdAndUserId(createDto.barnId(), currentUser.getId())
                                         .orElseThrow(() -> new ResourceNotFoundException(
                                                         "Belirtilen ahır bulunamadı: " + createDto.barnId()));
                 }
@@ -53,6 +66,7 @@ public class SectionService {
                 section.setCapacity(createDto.capacity());
                 section.setPadokType(type);
                 section.setBarn(barn);
+                section.setUser(currentUser);
 
                 Section savedSection = sectionRepository.save(section);
                 return convertToDto(savedSection);
@@ -60,14 +74,16 @@ public class SectionService {
 
         @Transactional(readOnly = true)
         public List<SectionResponseDto> getAllSections() {
-                return sectionRepository.findAll().stream()
+                Long userId = currentUserService.getCurrentUserId();
+                return sectionRepository.findAllByUserId(userId).stream()
                                 .map(this::convertToDto)
                                 .toList();
         }
 
         @Transactional(readOnly = true)
         public SectionResponseDto getSectionById(Long id) {
-                Section section = sectionRepository.findById(id)
+                Long userId = currentUserService.getCurrentUserId();
+                Section section = sectionRepository.findByIdAndUserId(id, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Belirtilen ID'ye sahip bölme bulunamadı: " + id));
                 return convertToDto(section);
@@ -75,7 +91,8 @@ public class SectionService {
 
         @Transactional
         public void deleteSection(Long id) {
-                Section section = sectionRepository.findById(id)
+                Long userId = currentUserService.getCurrentUserId();
+                Section section = sectionRepository.findByIdAndUserId(id, userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Belirtilen ID'ye sahip bölme bulunamadı: " + id));
 
@@ -87,11 +104,9 @@ public class SectionService {
                 sectionRepository.delete(section);
         }
 
-        // Entity -> DTO Dönüştürücü (Güvenli Katman)
         private SectionResponseDto convertToDto(Section section) {
                 List<AnimalResponseDto> animalDtos = Collections.emptyList();
 
-                // Lazy koleksiyonun yuklu ve null olmadığını garanti et
                 if (section.getAnimals() != null && Hibernate.isInitialized(section.getAnimals())) {
                         animalDtos = section.getAnimals().stream().map(animal -> {
                                 Long motherId = null;
@@ -148,7 +163,7 @@ public class SectionService {
 
                 Long barnId = section.getBarn() != null ? section.getBarn().getId() : null;
                 String barnName = section.getBarn() != null ? section.getBarn().getName() : null;
-                String padokType = section.getPadokType() != null ? section.getPadokType() : "COKLU";
+                String padokType = section.getPadokType() != null ? section.getPadokType() : "IKILI";
 
                 return new SectionResponseDto(
                                 section.getId(),
